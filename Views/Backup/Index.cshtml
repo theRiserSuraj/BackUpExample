@@ -1,0 +1,527 @@
+﻿@model List<BackUpExample.Models.DatabaseModel>
+@using BackUpExample.Models
+@using System.IO
+
+@{
+    ViewData["Title"] = "SQL Backup Dashboard";
+    var dbSizes = ViewBag.DatabaseSizes as List<DatabaseSizeModel> ?? new List<DatabaseSizeModel>();
+    var backupHistory = ViewBag.BackupHistory as List<BackupHistoryModel> ?? new List<BackupHistoryModel>(); // optional if controller sends it
+    var msg = TempData["msg"]?.ToString();
+}
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
+
+<style>
+    :root {
+        --bg1: #0b1020;
+        --bg2: #134e4a;
+        --card: rgba(255,255,255,.9);
+        --text: #0f172a;
+        --muted: #475569;
+        --accent: #0284c7;
+        --accent2: #16a34a;
+        --border: rgba(255,255,255,.24);
+    }
+
+    body {
+        min-height: 100vh;
+        font-family: "Outfit", sans-serif;
+        color: var(--text);
+        background: radial-gradient(1200px 900px at 8% 10%, #22d3ee 0%, transparent 45%), radial-gradient(900px 700px at 90% 15%, #34d399 0%, transparent 45%), linear-gradient(135deg, var(--bg1), var(--bg2));
+        transition: all .25s ease;
+    }
+
+        body.dark-mode {
+            --card: rgba(15,23,42,.86);
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --border: rgba(148,163,184,.2);
+        }
+
+    .dashboard-wrap {
+        max-width: 1350px;
+    }
+
+    .glass-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        box-shadow: 0 18px 45px rgba(2, 6, 23, .25);
+        backdrop-filter: blur(10px);
+        padding: 1rem 1.1rem;
+        animation: rise .5s ease both;
+    }
+
+    .section-title {
+        font-weight: 800;
+        font-size: 1.08rem;
+        margin-bottom: .75rem;
+        letter-spacing: .2px;
+    }
+
+    .form-control, .form-select {
+        border-radius: 12px;
+        min-height: 44px;
+    }
+
+    .btn-modern {
+        border: 0;
+        border-radius: 12px;
+        padding: .62rem 1rem;
+        font-weight: 700;
+        transition: transform .15s ease;
+    }
+
+        .btn-modern:hover {
+            transform: translateY(-1px);
+        }
+
+    .btn-grad-primary {
+        background: linear-gradient(135deg, #0284c7, #22d3ee);
+        color: #fff;
+    }
+
+    .btn-grad-success {
+        background: linear-gradient(135deg, #16a34a, #4ade80);
+        color: #fff;
+    }
+
+    .progress {
+        height: 14px;
+        border-radius: 999px;
+    }
+
+    .status-pill {
+        border-radius: 999px;
+        padding: .24rem .65rem;
+        font-size: .78rem;
+        font-weight: 700;
+        background: rgba(2,132,199,.15);
+        color: #0369a1;
+    }
+
+    .table-responsive {
+        border-radius: 14px;
+        overflow: auto;
+    }
+
+    .table {
+        margin-bottom: 0;
+    }
+
+    @@keyframes rise {
+        from {
+            opacity: 0;
+            transform: translateY(16px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+</style>
+
+<div class="container py-4 py-lg-5 dashboard-wrap">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center mb-3 gap-2">
+        <div>
+            <h2 class="mb-1 fw-bold text-white">SQL Backup Dashboard</h2>
+            <p class="mb-0 text-white-50">Modern, animated, responsive backup control panel</p>
+        </div>
+        <button id="modeToggle" class="btn btn-dark btn-modern">Dark / Light</button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(msg))
+    {
+        <div class="alert alert-info shadow-sm">@msg</div>
+    }
+
+    <div class="row g-3">
+        <div class="col-12 col-xl-6">
+            <div class="glass-card h-100">
+                <h4 class="section-title">Select Databases (Multiple)</h4>
+                <select id="databaseDropdown" class="form-select" multiple size="10">
+                    @foreach (var db in Model)
+                    {
+                        <option value="@db.DatabaseName">@db.DatabaseName</option>
+                    }
+                </select>
+                <small class="text-body-secondary d-block mt-2">First selected database will load tables.</small>
+            </div>
+        </div>
+
+        <div class="col-12 col-xl-6">
+            <div class="glass-card h-100">
+                <h4 class="section-title">Select Tables (Multiple)</h4>
+                <select id="tableDropdown" class="form-select" multiple size="10"></select>
+                <small class="text-body-secondary d-block mt-2">Used with "Backup Selected Tables".</small>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="glass-card">
+                <h4 class="section-title">Backup Location (Auto folder creation supported by service)</h4>
+                <input type="text" id="backupPath" class="form-control" value="D:\SQLBackups\" />
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="glass-card">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <h4 class="section-title mb-0">Backup Progress</h4>
+                    <span id="backupStatus" class="status-pill">Idle</span>
+                </div>
+                <div class="progress mb-3">
+                    <div id="backupProgress" class="progress-bar progress-bar-striped progress-bar-animated bg-info" style="width:0%">0%</div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2">
+                    <button id="startDbBackup" class="btn-modern btn-grad-primary">Backup Selected Databases</button>
+                    <button id="startTableBackup" class="btn-modern btn-grad-success">Backup Selected Tables</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-xl-6">
+            <div class="glass-card h-100">
+                <h4 class="section-title">Database Size Display</h4>
+                <div class="table-responsive">
+                    <table class="table table-striped table-hover">
+                        <thead>
+                            <tr><th>Database</th><th>Size (MB)</th></tr>
+                        </thead>
+                        <tbody id="dbSizeTable">
+                            @if (dbSizes.Any())
+                            {
+                                foreach (var item in dbSizes)
+                                {
+                                    <tr>
+                                        <td>@item.DatabaseName</td>
+                                        <td>@item.SizeMB</td>
+                                    </tr>
+                                }
+                            }
+                            else
+                            {
+                                <tr><td colspan="2" class="text-muted">No size data available.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-12 col-xl-6">
+            <div class="glass-card h-100">
+                <h4 class="section-title">Backup History Grid</h4>
+                <div class="table-responsive">
+                    <table class="table table-striped table-hover">
+                        <thead>
+                            <tr><th>Database</th><th>Date</th><th>File</th><th>Download</th></tr>
+                        </thead>
+                        <tbody id="historyGrid">
+                            @if (backupHistory.Any())
+                            {
+                                foreach (var h in backupHistory)
+                                {
+                                    var fileName = System.IO.Path.GetFileName(h.BackupFile ?? string.Empty);
+                                    <tr>
+                                        <td>@h.DatabaseName</td>
+                                        <td>@h.BackupDate.ToString("yyyy-MM-dd HH:mm")</td>
+                                        <td class="text-truncate" style="max-width: 190px;">@h.BackupFile</td>
+                                        <td>
+                                            <a class="btn btn-sm btn-primary" href="@Url.Action("Download", "Backup", new { file = fileName })">Download</a>
+                                        </td>
+                                    </tr>
+                                }
+                            }
+                            else
+                            {
+                                <tr><td colspan="4" class="text-muted">No history loaded. If needed, pass `ViewBag.BackupHistory` from controller.</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <a class="btn btn-outline-secondary btn-sm mt-2" href="@Url.Action("BackupHistory", "Backup")">Open Full History Page</a>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="glass-card">
+                <h4 class="section-title">Restore Database From Backup</h4>
+
+                <div class="row g-3">
+
+                    <div class="col-md-4">
+                        <label class="form-label">Select Backup File (.bak)</label>
+                        <select id="backupFileDropdown" class="form-select">
+                            <option value="">Loading backup files...</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label">Restore Into Database</label>
+                        <select id="restoreDatabaseDropdown" class="form-select">
+                            <option value="">Select Database</option>
+
+                            @foreach (var db in Model)
+                            {
+                                <option value="@db.DatabaseName">@db.DatabaseName</option>
+                            }
+
+                        </select>
+                    </div>
+
+                    <div class="col-md-4 d-flex align-items-end">
+                        <button id="restoreBackupBtn"
+                                class="btn-modern btn-grad-primary w-100">
+                            Restore Database
+                        </button>
+                    </div>
+
+                </div>
+
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="glass-card">
+                <h4 class="section-title">Backup Scheduler UI</h4>
+                <div class="row g-2 align-items-end">
+                    <div class="col-12 col-md-4">
+                        <label class="form-label">Schedule Date</label>
+                        <input type="date" id="scheduleDate" class="form-control" />
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <label class="form-label">Schedule Time</label>
+                        <input type="time" id="scheduleTime" class="form-control" />
+                    </div>
+                    <div class="col-12 col-md-4">
+                        <button id="scheduleBackup" class="btn-modern btn-grad-success w-100">Schedule Backup</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<form id="multiDbForm" method="post" action="@Url.Action("BackupMultipleDatabases", "Backup")" class="d-none">
+    <input type="hidden" name="backupPath" id="multiDbPath" />
+    <div id="multiDbFields"></div>
+</form>
+
+<form id="multiTableForm" method="post" action="@Url.Action("BackupMultipleTables", "Backup")" class="d-none">
+    <input type="hidden" name="databaseName" id="tableDbName" />
+    <input type="hidden" name="backupPath" id="tablePath" />
+    <div id="multiTableFields"></div>
+</form>
+<form id="restoreForm"
+      method="post"
+      action="@Url.Action("RestoreDatabase", "Backup")"
+      class="d-none">
+
+    <input type="hidden" name="databaseName" id="restoreDbName" />
+    <input type="hidden" name="backupFile" id="restoreFileName" />
+
+</form>
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script>
+    (function () {
+        const $db = $("#databaseDropdown");
+        const $tables = $("#tableDropdown");
+        const $path = $("#backupPath");
+        const $bar = $("#backupProgress");
+        const $status = $("#backupStatus");
+
+        function selectedValues($el) {
+            return $el.val() || [];
+        }
+
+        function animateProgress(onDone) {
+            let p = 0;
+            $status.text("Running");
+            $bar.css("width", "0%").text("0%");
+            const timer = setInterval(function () {
+                p += 5;
+                $bar.css("width", p + "%").text(p + "%");
+                if (p >= 100) {
+                    clearInterval(timer);
+                    $status.text("Completed");
+                    if (onDone) onDone();
+                }
+            }, 120);
+        }
+
+        $db.on("change", function () {
+            const dbs = selectedValues($db);
+            $tables.empty();
+            if (!dbs.length) return;
+
+            $.get("@Url.Action("GetTables", "Backup")", { databaseName: dbs[0] })
+                .done(function (data) {
+                    if (!data || !data.length) {
+                        $tables.append('<option disabled>No tables found</option>');
+                        return;
+                    }
+                    $.each(data, function (_, t) {
+                        $tables.append('<option value="' + t.tableName + '">' + t.tableName + '</option>');
+                    });
+                })
+                .fail(function () {
+                    alert("Failed to load tables.");
+                });
+        });
+
+        $("#startDbBackup").on("click", function () {
+            const dbs = selectedValues($db);
+            const path = $path.val().trim();
+
+            if (!dbs.length) {
+                alert("Select at least one database.");
+                return;
+            }
+
+            $("#multiDbPath").val(path || "D:\\SQLBackups\\");
+            const $fields = $("#multiDbFields").empty();
+            dbs.forEach(d => $fields.append('<input type="hidden" name="databases" value="' + d + '">'));
+
+            animateProgress(function () {
+                $("#multiDbForm").trigger("submit");
+            });
+        });
+
+        $("#startTableBackup").on("click", function () {
+            const dbs = selectedValues($db);
+            const tables = selectedValues($tables);
+            const path = $path.val().trim();
+
+            if (!dbs.length) {
+                alert("Select database first.");
+                return;
+            }
+            if (!tables.length) {
+                alert("Select at least one table.");
+                return;
+            }
+
+            $("#tableDbName").val(dbs[0]);
+            $("#tablePath").val(path || "D:\\SQLBackups\\");
+            const $fields = $("#multiTableFields").empty();
+            tables.forEach(t => $fields.append('<input type="hidden" name="tables" value="' + t + '">'));
+
+            animateProgress(function () {
+                $("#multiTableForm").trigger("submit");
+            });
+        });
+
+        $("#scheduleBackup").on("click", function () {
+            const date = $("#scheduleDate").val();
+            const time = $("#scheduleTime").val();
+            const dbs = selectedValues($db);
+
+            if (!date || !time) {
+                alert("Select schedule date and time.");
+                return;
+            }
+            if (!dbs.length) {
+                alert("Select one database for scheduler.");
+                return;
+            }
+
+            const target = new Date(date + "T" + time + ":00");
+            const delay = target.getTime() - Date.now();
+
+            if (delay <= 0) {
+                alert("Please choose a future date/time.");
+                return;
+            }
+
+            alert("Backup scheduled for " + target.toLocaleString());
+
+            setTimeout(function () {
+                animateProgress(function () {
+                    $.post("@Url.Action("ScheduledBackup", "Backup")", { databaseName: dbs[0] })
+                        .done(function (res) {
+                            alert(res && res.message ? res.message : "Scheduled backup completed.");
+                            location.reload();
+                        })
+                        .fail(function () {
+                            alert("Scheduled backup failed.");
+                        });
+                });
+            }, delay);
+        });
+
+        $("#modeToggle").on("click", function () {
+            $("body").toggleClass("dark-mode");
+            localStorage.setItem("backup-theme", $("body").hasClass("dark-mode") ? "dark" : "light");
+        });
+
+        if (localStorage.getItem("backup-theme") === "dark") {
+            $("body").addClass("dark-mode");
+        }
+    })();
+
+        // LOAD AVAILABLE .BAK FILES
+    function loadBackupFiles() {
+
+        $.get("@Url.Action("GetBackupFiles", "Backup")", function(files){
+
+            const dropdown = $("#backupFileDropdown");
+
+            dropdown.empty();
+
+            dropdown.append('<option value="">Select Backup File</option>');
+
+            if(files && files.length){
+
+                $.each(files,function(i,file){
+
+                    dropdown.append('<option value="'+file+'">'+file+'</option>');
+
+                });
+
+            }else{
+
+                dropdown.append('<option disabled>No backup files found</option>');
+
+            }
+
+        });
+
+    }
+
+    loadBackupFiles();
+        // RESTORE DATABASE
+    $("#restoreBackupBtn").click(function(){
+
+        const file = $("#backupFileDropdown").val();
+        const database = $("#restoreDatabaseDropdown").val();
+
+        if(!file){
+            alert("Please select backup file.");
+            return;
+        }
+
+        if(!database){
+            alert("Please select database to restore.");
+            return;
+        }
+
+        if(!confirm("This will overwrite the selected database. Continue?")){
+            return;
+        }
+
+        $("#restoreDbName").val(database);
+        $("#restoreFileName").val(file);
+
+        $("#backupStatus").text("Restoring...");
+        $("#backupProgress").css("width","30%").text("Restoring...");
+
+        $("#restoreForm").submit();
+
+    });
+</script>
